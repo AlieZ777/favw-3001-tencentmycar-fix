@@ -1,5 +1,5 @@
 #!/bin/sh
-# SHA256: b2e205359a5ee9a398997733eedf702caac8151c5280d9823e2ae5eef6d8ec2d
+# SHA256: 78e79892e61df5ce16445614b0c5a123d7140bbceb41543d6f11b20b1947240f
 
 run_integrity_error() {
     printf '%s\n' '程序 SHA-256 校验失败：文件不匹配，可能已损坏、被修改或上传时转换了换行。请重新下载并用二进制模式上传。' >&2
@@ -27,9 +27,9 @@ umask 022
 root=/data/lge/navi
 stock=/lge/app_ro/navi/naviengine/package/vw/cn
 selector=$root/navicore
-deployed=$root/favw-3001-faw-popup-r1
+deployed=$root/favw-3001-tencentmycar-fix
 lock=/run/favw-3001-popup-operation
-timer=favw-3001-faw-popup-install-restore
+timer=favw-3001-tencentmycar-fix-install-restore
 stock_hash=51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b
 unpacked_hash=c8131447c127b73fcb5dfd519cf8b23a2f5fd569d0c349ec3c2fad04a7fbabb6
 repair_hash=5ca5566dc3eb0231aa8c97970534ebcf515506fe6a0427ff4b43a7bf66b9ecfc
@@ -114,7 +114,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 stage=$(mktemp -d "$root/.favw-popup-stage.XXXXXX")
-printf '%s\n' favw-3001-faw-popup-r1-direct-stock > "$stage/.favw-popup-r1"
+printf '%s\n' favw-3001-tencentmycar-fix-direct-stock > "$stage/.favw-popup-r1"
 chmod 0755 "$stage"
 mkdir -m 0755 "$stage/payload" "$stage/MXNavi"
 (
@@ -11794,7 +11794,7 @@ done
 cat > "$stage/MXNavi/MXNavi" <<'LAUNCHER'
 #!/bin/sh
 stock=/lge/app_ro/navi/naviengine/package/vw/cn/MXNavi
-repair=/data/lge/navi/favw-3001-faw-popup-r1/payload/MXNavi
+repair=/data/lge/navi/favw-3001-tencentmycar-fix/payload/MXNavi
 matches() {
     sum=$(sha256sum "$1") || return 1
     [ "${sum%% *}" = "$2" ]
@@ -11821,7 +11821,7 @@ created=1
 systemd-run --quiet --unit="$timer" --on-active=95s /bin/sh -c '
     set -eu
     selector=/data/lge/navi/navicore
-    [ "$(readlink "$selector" || :)" = /data/lge/navi/favw-3001-faw-popup-r1 ] || exit 0
+    [ "$(readlink "$selector" || :)" = /data/lge/navi/favw-3001-tencentmycar-fix ] || exit 0
     stock=/lge/app_ro/navi/naviengine/package/vw/cn
     hash=51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b
     sum=$(sha256sum "$stock/MXNavi/MXNavi")
