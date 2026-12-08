@@ -38,7 +38,7 @@
 
 安装程序上传到车机后，在车机上离线执行。它通过 `/usr/bin/bashbug` 确认是支持的 3001.01 构建，再核对 ARM64 架构、原厂 `MXNavi` 和两个关键库的 SHA-256，以及这三个文件实际所在的挂载模式。原厂文件通过校验且位于只读挂载时，安装器直接使用它们作为原厂来源。任一校验不通过就停止安装。
 
-安装器从 `/lge/app_ro/navi/naviengine/package/vw/cn/MXNavi/MXNavi` 读取固件自带的原厂程序，用内置的 UPX 解包到可写目录中的一个新文件。在这个新文件的 `CCellLib_Popup::DealPOISendToCar` 中，微信分支改为同时放行厂商编号 `4` 和 `5`。生成结果通过校验后，发布到 `/data/lge/navi/favw-3001-faw-popup-r1/payload/MXNavi`。只读分区里的程序保留原样，恢复时直接运行。
+安装器从 `/lge/app_ro/navi/naviengine/package/vw/cn/MXNavi/MXNavi` 读取固件自带的原厂程序，用内置的 UPX 解包到可写目录中的一个新文件。在这个新文件的 `CCellLib_Popup::DealPOISendToCar` 中，微信分支改为同时放行厂商编号 `4` 和 `5`。生成结果通过校验后，发布到 `/data/lge/navi/favw-3001-tencentmycar-fix/payload/MXNavi`。只读分区里的程序保留原样，恢复时直接运行。
 
 ### 切换和备份 `navicore` 链接
 
@@ -46,10 +46,10 @@
 
 ```text
 安装前  /data/lge/navi/navicore → /lge/app_ro/navi/naviengine/package/vw/cn
-安装后  /data/lge/navi/navicore → /data/lge/navi/favw-3001-faw-popup-r1
+安装后  /data/lge/navi/navicore → /data/lge/navi/favw-3001-tencentmycar-fix
 ```
 
-切换前，安装器把链接原来指向的 `/lge/app_ro/navi/naviengine/package/vw/cn` 写入 `/data/lge/navi/favw-3001-faw-popup-r1/navicore.target`，并把这份文本的 SHA-256 保存为同目录下的 `navicore.target.sha256`。`navicore.target` 是恢复程序读取的路径备份，车机启动导航时读取的符号链接是 `/data/lge/navi/navicore`。
+切换前，安装器把链接原来指向的 `/lge/app_ro/navi/naviengine/package/vw/cn` 写入 `/data/lge/navi/favw-3001-tencentmycar-fix/navicore.target`，并把这份文本的 SHA-256 保存为同目录下的 `navicore.target.sha256`。`navicore.target` 是恢复程序读取的路径备份，车机启动导航时读取的符号链接是 `/data/lge/navi/navicore`。
 
 链接切换后，安装器重启导航服务。车机沿着 `navicore` 找到修复目录中的 `MXNavi/MXNavi` 启动脚本，再由该脚本校验并启动 `payload/MXNavi`。安装过程中设有自动回退定时器，修正版启动异常时可将链接切回原厂。以后启动时若固件或导航组件校验不通过，启动脚本会直接执行当前原厂程序。
 
@@ -60,7 +60,7 @@
 安装后的目录如下。`→` 表示符号链接，`lib*.so*` 概括多个原厂动态库链接。
 
 ```text
-/data/lge/navi/favw-3001-faw-popup-r1/
+/data/lge/navi/favw-3001-tencentmycar-fix/
 ├── MXNavi/
 │   ├── MXNavi
 │   ├── config → 原厂包/MXNavi/config
