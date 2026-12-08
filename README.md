@@ -159,8 +159,7 @@
 
 ## 致谢
 
-- 感谢 NullYing 对大众 ID 车机 root 研究和维护实践的贡献。 [NullYing](https://github.com/NullYing)
-- 感谢 vw-id-headunit-lab 分享大众 ID 车机的研究资料和开源项目。 [vw-id-headunit-lab](https://github.com/vw-id-headunit-lab)
+- 感谢 NullYing 和 vw-id-headunit-lab 分享大众 ID 车机的研究资料和开源项目，以及对大众 ID 车机 root 研究和维护实践的贡献。 [NullYing](https://github.com/NullYing)、[vw-id-headunit-lab](https://github.com/vw-id-headunit-lab)
 
 ## 免责声明
 
