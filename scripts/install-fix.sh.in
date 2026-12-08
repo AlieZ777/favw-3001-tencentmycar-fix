@@ -1,0 +1,200 @@
+#!/bin/sh
+set -eu
+umask 022
+
+root=/data/lge/navi
+stock=/lge/app_ro/navi/naviengine/package/vw/cn
+selector=$root/navicore
+deployed=$root/favw-3001-faw-popup-r1
+lock=/run/favw-3001-popup-operation
+timer=favw-3001-faw-popup-install-restore
+stock_hash=51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b
+unpacked_hash=c8131447c127b73fcb5dfd519cf8b23a2f5fd569d0c349ec3c2fad04a7fbabb6
+repair_hash=5ca5566dc3eb0231aa8c97970534ebcf515506fe6a0427ff4b43a7bf66b9ecfc
+protocol_hash=d9865f804b664d6408b458c9ec935925b0ad993da2beb6f5602f12c7fa87f673
+sdk_hash=bbf26f38735bf4bbeb5e4dbfb57bb651833394e3aa376fdca2d59c42a6ff9b73
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+matches() {
+    sum=$(sha256sum "$1") || return 1
+    [ "${sum%% *}" = "$2" ]
+}
+require_readonly_mount() {
+    resolved=$(readlink -f "$1") || fail "无法确认原厂组件的实际路径：$1"
+    mount_options=$(findmnt -n -o VFS-OPTIONS -T "$resolved") ||
+        fail "无法确认原厂组件的挂载模式：$resolved"
+    case ",$mount_options," in
+        *,ro,*) ;;
+        *) fail "原厂组件所在分区未以只读方式挂载，已停止安装：$resolved" ;;
+    esac
+}
+if ! grep -Fq 'EVENT_3001.01_251202/build_icas3cn/' /usr/bin/bashbug 2>/dev/null; then
+    printf '%s\n' '非本教程匹配的 3001.01 固件或版本无法确认，无需执行。'
+    exit 0
+fi
+[ "$(uname -m)" = aarch64 ] || fail '需要 ARM64 车机。'
+matches "$stock/MXNavi/MXNavi" "$stock_hash" &&
+    matches "$stock/MXNavi/libMXProtocol.so" "$protocol_hash" &&
+    matches "$stock/MXNavi/libSDKBusinessIF.so" "$sdk_hash" ||
+    fail '3001.01 导航组件校验不符，停止安装。'
+for component in MXNavi libMXProtocol.so libSDKBusinessIF.so; do
+    require_readonly_mount "$stock/MXNavi/$component"
+done
+[ "$(id -u)" = 0 ] || fail '请在已有维护权限的车机终端以 root 执行。'
+[ "$(readlink -f "$root")" = "$root" ] || fail '导航数据目录不符。'
+original_target=$(readlink "$selector" || :)
+[ -L "$selector" ] && [ "$original_target" = "$stock" ] ||
+    fail '导航选择链接当前未指向原厂包，请先运行恢复程序。'
+[ ! -e "$deployed" ] && [ ! -L "$deployed" ] || fail '已有修复目录，请先运行恢复程序。'
+cmp -s "$stock/navi_version" /navi_data/navi_version || fail '车机地图版本文件与原厂导航包不一致。'
+systemctl is-active --quiet naviengine.service || fail '请先启动原厂导航服务。'
+old_pid=$(systemctl show naviengine.service -p MainPID --value)
+[ "$old_pid" -gt 0 ] && [ "$(readlink "/proc/$old_pid/exe")" = "$stock/MXNavi/MXNavi" ] ||
+    fail '正在运行的导航程序与原厂路径不符。'
+
+mkdir -m 0700 "$lock" || fail '有安装或恢复操作正在执行。'
+stage=
+created=0
+scheduled=0
+complete=0
+link=$root/.favw-install-link.$$
+cleanup() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    if [ "$scheduled" = 1 ]; then
+        systemctl stop "$timer.timer" >/dev/null 2>&1 || :
+    fi
+    if [ "$complete" = 0 ] && [ "$created" = 1 ]; then
+        if [ "$(readlink "$selector" || :)" = "$deployed" ]; then
+            if matches "$stock/MXNavi/MXNavi" "$stock_hash" &&
+                ln -s "$stock" "$link" && mv -Tf "$link" "$selector"; then
+                systemctl restart naviengine.service || :
+            fi
+        fi
+        pid=$(systemctl show naviengine.service -p MainPID --value 2>/dev/null || :)
+        if [ "$(readlink "$selector" || :)" = "$stock" ] &&
+           [ "$(readlink "/proc/$pid/exe" 2>/dev/null || :)" = "$stock/MXNavi/MXNavi" ] &&
+           [ "$(readlink -f "$deployed" || :)" = "$deployed" ] &&
+           [ -f "$deployed/.favw-popup-r1" ]; then
+            rm -rf "$deployed"
+        fi
+    fi
+    if [ -n "$stage" ] && [ "$(readlink -f "$stage" || :)" = "$stage" ]; then
+        rm -rf "$stage"
+    fi
+    rm -f "$lock/upx"
+    if [ -L "$link" ]; then rm -f "$link"; fi
+    rmdir "$lock" || :
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+stage=$(mktemp -d "$root/.favw-popup-stage.XXXXXX")
+printf '%s\n' favw-3001-faw-popup-r1-direct-stock > "$stage/.favw-popup-r1"
+chmod 0755 "$stage"
+mkdir -m 0755 "$stage/payload" "$stage/MXNavi"
+(
+    cd "$stage"
+    printf '%s\n' "$original_target" > navicore.target
+    sha256sum navicore.target > navicore.target.sha256
+)
+base64 -d > "$lock/upx" <<'UPX_ARM64_PAYLOAD'
+@@UPX_PAYLOAD@@
+UPX_ARM64_PAYLOAD
+matches "$lock/upx" d07ae3136e54eb25c5681e78a3bc206d7858570338dec8e741149f983663b7de ||
+    fail '内置解包器校验失败。'
+chmod 0700 "$lock/upx"
+repair=$stage/payload/MXNavi
+"$lock/upx" -d -o "$repair" "$stock/MXNavi/MXNavi"
+matches "$repair" "$unpacked_hash" || fail '解包文件校验失败。'
+# 0x789FAC. Keep the original branch and log targets, and accept manufacturer 4 or 5.
+printf '\000\170\037\022\037\020\000\161\340\023\000\124\304\005\000\260\204\240\022\221' |
+    dd of="$repair" bs=1 seek=$((0x789fac)) conv=notrunc 2>/dev/null
+matches "$repair" "$repair_hash" || fail '修正版校验失败。'
+chmod 0755 "$repair"
+/lib/ld-linux-aarch64.so.1 --verify "$repair"
+
+for source in "$stock"/* "$stock"/.[!.]* "$stock"/..?*; do
+    [ -e "$source" ] || [ -L "$source" ] || continue
+    name=${source##*/}
+    [ "$name" != MXNavi ] || continue
+    ln -s "$source" "$stage/$name"
+done
+for source in "$stock/MXNavi"/* "$stock/MXNavi"/.[!.]* "$stock/MXNavi"/..?*; do
+    [ -e "$source" ] || [ -L "$source" ] || continue
+    name=${source##*/}
+    [ "$name" != MXNavi ] || continue
+    ln -s "$source" "$stage/MXNavi/$name"
+done
+
+cat > "$stage/MXNavi/MXNavi" <<'LAUNCHER'
+#!/bin/sh
+stock=/lge/app_ro/navi/naviengine/package/vw/cn/MXNavi
+repair=/data/lge/navi/favw-3001-faw-popup-r1/payload/MXNavi
+matches() {
+    sum=$(sha256sum "$1") || return 1
+    [ "${sum%% *}" = "$2" ]
+}
+if grep -Fq 'EVENT_3001.01_251202/build_icas3cn/' /usr/bin/bashbug 2>/dev/null &&
+    matches "$stock/MXNavi" 51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b &&
+    matches "$stock/libMXProtocol.so" d9865f804b664d6408b458c9ec935925b0ad993da2beb6f5602f12c7fa87f673 &&
+    matches "$stock/libSDKBusinessIF.so" bbf26f38735bf4bbeb5e4dbfb57bb651833394e3aa376fdca2d59c42a6ff9b73 &&
+    matches "$repair" 5ca5566dc3eb0231aa8c97970534ebcf515506fe6a0427ff4b43a7bf66b9ecfc; then
+    exec "$repair" "$@"
+fi
+exec "$stock/MXNavi" "$@"
+LAUNCHER
+chmod 0755 "$stage/MXNavi/MXNavi"
+(
+    cd "$stage" &&
+    [ "$(cat navicore.target)" = "$original_target" ] &&
+    sha256sum -c navicore.target.sha256
+) || fail '原厂导航链接的备份校验失败。'
+mv -T "$stage" "$deployed"
+stage=
+created=1
+
+systemd-run --quiet --unit="$timer" --on-active=95s /bin/sh -c '
+    set -eu
+    selector=/data/lge/navi/navicore
+    [ "$(readlink "$selector" || :)" = /data/lge/navi/favw-3001-faw-popup-r1 ] || exit 0
+    stock=/lge/app_ro/navi/naviengine/package/vw/cn
+    hash=51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b
+    sum=$(sha256sum "$stock/MXNavi/MXNavi")
+    [ "${sum%% *}" = "$hash" ] || exit 1
+    tmp=/data/lge/navi/.favw-autorestore-link.$$
+    ln -s /lge/app_ro/navi/naviengine/package/vw/cn "$tmp"
+    trap '\''rm -f "$tmp"'\'' EXIT
+    mv -Tf "$tmp" "$selector"
+    systemctl --no-block restart naviengine.service
+'
+scheduled=1
+systemctl is-active --quiet "$timer.timer" || fail '自动回退定时器启动失败。'
+[ "$(readlink "$selector")" = "$stock" ] || fail '安装期间导航选择链接发生变化。'
+ln -s "$deployed" "$link"
+mv -Tf "$link" "$selector"
+systemctl --no-block restart naviengine.service
+
+attempt=0
+while [ "$attempt" -lt 38 ]; do
+    pid=$(systemctl show naviengine.service -p MainPID --value)
+    if [ "$pid" -gt 0 ] && [ "$pid" != "$old_pid" ] &&
+        [ "$(readlink "/proc/$pid/exe" || :)" = "$deployed/payload/MXNavi" ] &&
+        systemctl is-active --quiet naviengine.service &&
+        systemctl is-active --quiet vw-hmi.service; then
+        sleep 3
+        if [ "$(systemctl show naviengine.service -p MainPID --value)" = "$pid" ] &&
+            [ "$(readlink "$selector")" = "$deployed" ] && matches "/proc/$pid/exe" "$repair_hash"; then
+            systemctl stop "$timer.timer"
+            scheduled=0
+            complete=1
+            printf '%s\n' '安装成功，修正版导航已启动。' "修正版 $deployed/payload/MXNavi" "可恢复的原厂文件 $stock/MXNavi/MXNavi"
+            exit 0
+        fi
+    fi
+    sleep 1
+    attempt=$((attempt + 1))
+done
+fail '修正版导航未在时限内启动，正在回退原厂。'

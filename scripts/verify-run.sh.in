@@ -1,0 +1,23 @@
+#!/bin/sh
+# SHA256: 0000000000000000000000000000000000000000000000000000000000000000
+
+run_integrity_error() {
+    printf '%s\n' '程序 SHA-256 校验失败：文件不匹配，可能已损坏、被修改或上传时转换了换行。请重新下载并用二进制模式上传。' >&2
+    exit 1
+}
+
+command -v sha256sum >/dev/null 2>&1 || {
+    printf '%s\n' '车机缺少 sha256sum，无法校验程序。' >&2
+    exit 1
+}
+case "$0" in
+    /*) run_file=$0 ;;
+    *) run_file=./$0 ;;
+esac
+run_digest=$(LC_ALL=C sed -n '2s/^# SHA256: \([0-9a-f]\{64\}\)$/\1/p; 2q' "$run_file") || run_integrity_error
+[ "${#run_digest}" -eq 64 ] || run_integrity_error
+# Hash the file with the digest field returned to its build-time placeholder.
+run_sum=$(LC_ALL=C sed "2s/^# SHA256: $run_digest\$/# SHA256: 0000000000000000000000000000000000000000000000000000000000000000/" "$run_file" | sha256sum) || run_integrity_error
+[ "${run_sum%% *}" = "$run_digest" ] || run_integrity_error
+printf '%s\n' '程序 SHA-256 校验通过。'
+

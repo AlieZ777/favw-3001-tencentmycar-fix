@@ -1,0 +1,147 @@
+#!/bin/sh
+# SHA256: 580696bbd12e79f1a5f164177fab9dad876c57e80d95ae4d47585e8f4998bf1d
+
+run_integrity_error() {
+    printf '%s\n' '程序 SHA-256 校验失败：文件不匹配，可能已损坏、被修改或上传时转换了换行。请重新下载并用二进制模式上传。' >&2
+    exit 1
+}
+
+command -v sha256sum >/dev/null 2>&1 || {
+    printf '%s\n' '车机缺少 sha256sum，无法校验程序。' >&2
+    exit 1
+}
+case "$0" in
+    /*) run_file=$0 ;;
+    *) run_file=./$0 ;;
+esac
+run_digest=$(LC_ALL=C sed -n '2s/^# SHA256: \([0-9a-f]\{64\}\)$/\1/p; 2q' "$run_file") || run_integrity_error
+[ "${#run_digest}" -eq 64 ] || run_integrity_error
+# Hash the file with the digest field returned to its build-time placeholder.
+run_sum=$(LC_ALL=C sed "2s/^# SHA256: $run_digest\$/# SHA256: 0000000000000000000000000000000000000000000000000000000000000000/" "$run_file" | sha256sum) || run_integrity_error
+[ "${run_sum%% *}" = "$run_digest" ] || run_integrity_error
+printf '%s\n' '程序 SHA-256 校验通过。'
+
+set -eu
+umask 022
+
+root=/data/lge/navi
+stock=/lge/app_ro/navi/naviengine/package/vw/cn
+selector=$root/navicore
+deployed=$root/favw-3001-faw-popup-r1
+trial=/run/favw-3001-faw-popup-r1
+lock=/run/favw-3001-popup-operation
+repair_hash=5ca5566dc3eb0231aa8c97970534ebcf515506fe6a0427ff4b43a7bf66b9ecfc
+stock_hash=51225cb0b8400c066df28cccd219df72ffae63d777d5fd12787cd2835acdc72b
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+matches() {
+    sum=$(sha256sum "$1") || return 1
+    [ "${sum%% *}" = "$2" ]
+}
+directory_marker() {
+    [ -f "$1/.favw-popup-r1" ] && [ ! -L "$1/.favw-popup-r1" ] || return 1
+    cat "$1/.favw-popup-r1"
+}
+verified_target() (
+    cd "$1" || exit 1
+    for file in navicore.target navicore.target.sha256; do
+        [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+    done
+    sum=$(sha256sum navicore.target) || exit 1
+    [ "$sum" = "$(cat navicore.target.sha256)" ] || exit 1
+    target=$(cat navicore.target) || exit 1
+    [ "$target" = "$stock" ] || exit 1
+    printf '%s\n' "$target"
+)
+owned_directory() {
+    [ -d "$1" ] && [ "$(readlink -f "$1")" = "$1" ] || return 1
+    case "$(directory_marker "$1" || :)" in
+        favw-3001-faw-popup-r1|favw-3001-faw-popup-r1-direct-stock) return 0 ;;
+    esac
+    case "$1" in
+        "$deployed") matches "$1/payload/MXNavi" "$repair_hash" ;;
+        "$trial") matches "$1/MXNavi/MXNavi" "$repair_hash" ;;
+        *) return 1 ;;
+    esac
+}
+
+[ "$(id -u)" = 0 ] || fail '请在已有维护权限的车机终端以 root 执行。'
+[ "$(readlink -f "$root")" = "$root" ] || fail '导航数据目录不符。'
+[ -x "$stock/MXNavi/MXNavi" ] || fail '找不到当前固件的原厂导航程序。'
+mkdir -m 0700 "$lock" || fail '有安装或恢复操作正在执行。'
+tmp=$root/.favw-restore-link.$$
+cleanup() {
+    if [ -L "$tmp" ]; then rm -f "$tmp"; fi
+    rmdir "$lock" || :
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+[ -L "$selector" ] || fail '导航选择路径不是符号链接。'
+current=$(readlink "$selector")
+case "$current" in
+    "$stock"|"$deployed"|"$trial") ;;
+    *) fail "导航链接指向其他目录 $current" ;;
+esac
+for directory in "$deployed" "$trial" "$root"/.favw-popup-stage.*; do
+    [ -e "$directory" ] || [ -L "$directory" ] || continue
+    owned_directory "$directory" || fail "无法识别目录归属 $directory"
+done
+
+target=$stock
+if [ -d "$deployed" ] || [ "$current" = "$trial" ] || [ -d "$trial" ]; then
+    matches "$stock/MXNavi/MXNavi" "$stock_hash" || fail '当前原厂文件 SHA-256 与原版 3001.01 不一致。'
+    if [ -d "$deployed" ]; then
+        marker=$(directory_marker "$deployed" || :)
+        if [ "$marker" = favw-3001-faw-popup-r1-direct-stock ] ||
+            [ -e "$deployed/navicore.target" ] || [ -e "$deployed/navicore.target.sha256" ]; then
+            target=$(verified_target "$deployed") || fail '原厂导航链接的备份或 SHA-256 不匹配。'
+            printf '%s\n' '原厂导航链接备份校验通过。'
+        fi
+        backup=
+        if [ -e "$deployed/MXNavi/MXNavi.stock" ] || [ -e "$deployed/MXNavi/MXNavi.stock.sha256" ]; then
+            backup=$deployed/MXNavi
+        elif [ -d "$deployed/backup" ]; then
+            backup=$deployed/backup
+        elif [ "$marker" = favw-3001-faw-popup-r1 ]; then
+            fail '本次安装的备份文件缺失。'
+        fi
+        if [ -n "$backup" ]; then
+            [ "$(cat "$backup/MXNavi.stock.sha256" 2>/dev/null || :)" = "$stock_hash  MXNavi.stock" ] &&
+                matches "$backup/MXNavi.stock" "$stock_hash" ||
+                fail '备份或已保存的 SHA-256 与原厂文件不一致。'
+        fi
+    fi
+    printf '%s\n' '恢复前原厂 SHA-256 校验通过。'
+fi
+
+if [ "$current" != "$target" ]; then
+    ln -s "$target" "$tmp"
+    mv -Tf "$tmp" "$selector"
+fi
+for timer in favw-3001-faw-popup-restore favw-3001-faw-popup-commit-restore favw-3001-faw-popup-install-restore; do
+    if systemctl is-active --quiet "$timer.timer"; then systemctl stop "$timer.timer"; fi
+done
+
+pid=$(systemctl show naviengine.service -p MainPID --value)
+if [ "$current" != "$stock" ] ||
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null || :)" != "$stock/MXNavi/MXNavi" ] ||
+    ! systemctl is-active --quiet naviengine.service; then
+    systemctl restart naviengine.service
+fi
+attempt=0
+while [ "$attempt" -lt 20 ]; do
+    pid=$(systemctl show naviengine.service -p MainPID --value)
+    if [ "$(readlink "/proc/$pid/exe" 2>/dev/null || :)" = "$stock/MXNavi/MXNavi" ] &&
+        systemctl is-active --quiet naviengine.service; then break; fi
+    sleep 1
+    attempt=$((attempt + 1))
+done
+[ "$attempt" -lt 20 ] || fail '链接已切回原厂，但导航尚未启动，修复目录已保留供排查。'
+
+for directory in "$deployed" "$trial" "$root"/.favw-popup-stage.*; do
+    [ -e "$directory" ] || [ -L "$directory" ] || continue
+    owned_directory "$directory" || fail "无法识别目录归属 $directory"
+    rm -rf "$directory"
+done
+printf '%s\n' '已恢复原厂导航并清理修复目录。' "当前运行文件 $stock/MXNavi/MXNavi"
