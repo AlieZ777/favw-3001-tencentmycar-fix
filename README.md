@@ -168,4 +168,4 @@
 ## 赞赏
 
 要是这个项目恰好帮上了你，欢迎打赏支持一下，好让我有底气接着折腾。多谢 :)
-(images/buymecoffee.jpeg)
+![赞赏码](images/buyemecoffee.jpeg)
